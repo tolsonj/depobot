@@ -1,0 +1,374 @@
+{
+    "name": "Participant Identification Workflow",
+    "nodes": [
+        {
+            "parameters": {
+                "httpMethod": "POST",
+                "path": "participants/extract",
+                "options": {}
+            },
+            "id": "extract-participants",
+            "name": "Extract Participants from Email",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                240,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "conditions": {
+                    "options": {
+                        "caseSensitive": true,
+                        "leftValue": "",
+                        "typeValidation": "strict"
+                    },
+                    "conditions": [
+                        {
+                            "id": "has-participants",
+                            "leftValue": "={{ $json.participants.length }}",
+                            "rightValue": 0,
+                            "operator": {
+                                "type": "number",
+                                "operation": "gt"
+                            }
+                        }
+                    ],
+                    "combinator": "and"
+                },
+                "options": {}
+            },
+            "id": "check-participants",
+            "name": "Check if Participants Found",
+            "type": "n8n-nodes-base.if",
+            "typeVersion": 1,
+            "position": [
+                460,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "jsCode": "// Categorize participants by priority and role\nconst participants = $input.first().json.participants;\n\n// Sort participants by priority (deponent first, then attorneys, etc.)\nconst sortedParticipants = participants.sort((a, b) => a.priority - b.priority);\n\n// Group participants by category\nconst categorizedParticipants = {\n  deponents: sortedParticipants.filter(p => p.category === 'deponent'),\n  attorneys: sortedParticipants.filter(p => p.category === 'attorney'),\n  support: sortedParticipants.filter(p => p.category === 'support'),\n  parties: sortedParticipants.filter(p => p.category === 'party'),\n  other: sortedParticipants.filter(p => p.category === 'other')\n};\n\n// Identify required participants\nconst requiredParticipants = sortedParticipants.filter(p => p.isRequired);\nconst missingRequired = [];\n\nif (categorizedParticipants.deponents.length === 0) {\n  missingRequired.push('deponent');\n}\n\nif (categorizedParticipants.attorneys.length === 0) {\n  missingRequired.push('requesting_attorney');\n}\n\n// Create participant analysis\nconst analysis = {\n  totalParticipants: participants.length,\n  categorizedParticipants: categorizedParticipants,\n  requiredParticipants: requiredParticipants,\n  missingRequired: missingRequired,\n  hasAllRequired: missingRequired.length === 0,\n  primaryDeponent: categorizedParticipants.deponents[0] || null,\n  primaryAttorney: categorizedParticipants.attorneys[0] || null,\n  supportStaff: categorizedParticipants.support,\n  analysisCompletedAt: new Date().toISOString()\n};\n\nreturn [{\n  json: {\n    participants: participants,\n    analysis: analysis,\n    workflowStep: 'participant-identification'\n  }\n}];"
+            },
+            "id": "analyze-participants",
+            "name": "Analyze and Categorize Participants",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [
+                680,
+                200
+            ]
+        },
+        {
+            "parameters": {
+                "httpMethod": "POST",
+                "path": "database/validate-participants",
+                "options": {}
+            },
+            "id": "validate-participants-db",
+            "name": "Validate Participants in Database",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                900,
+                200
+            ]
+        },
+        {
+            "parameters": {
+                "httpMethod": "POST",
+                "path": "domain/verify-participants",
+                "options": {}
+            },
+            "id": "verify-participant-domains",
+            "name": "Verify Participant Domains",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                900,
+                400
+            ]
+        },
+        {
+            "parameters": {
+                "jsCode": "// Combine participant validation results\nconst participantAnalysis = $('Analyze and Categorize Participants').first().json;\nconst dbValidation = $('Validate Participants in Database').first().json;\nconst domainVerification = $('Verify Participant Domains').first().json;\n\n// Create comprehensive participant report\nconst participantReport = {\n  participants: participantAnalysis.participants,\n  analysis: participantAnalysis.analysis,\n  databaseValidation: dbValidation,\n  domainVerification: domainVerification,\n  overallStatus: determineParticipantStatus(participantAnalysis.analysis, dbValidation, domainVerification),\n  recommendations: generateRecommendations(participantAnalysis.analysis, dbValidation, domainVerification),\n  reportGeneratedAt: new Date().toISOString()\n};\n\nfunction determineParticipantStatus(analysis, dbValidation, domainVerification) {\n  if (!analysis.hasAllRequired) {\n    return 'missing_required_participants';\n  }\n  \n  if (dbValidation.invalidParticipants.length > 0) {\n    return 'has_invalid_participants';\n  }\n  \n  if (domainVerification.unapprovedDomains.length > 0) {\n    return 'has_unapproved_domains';\n  }\n  \n  return 'all_participants_valid';\n}\n\nfunction generateRecommendations(analysis, dbValidation, domainVerification) {\n  const recommendations = [];\n  \n  if (!analysis.hasAllRequired) {\n    recommendations.push('Request missing required participant information');\n  }\n  \n  if (dbValidation.invalidParticipants.length > 0) {\n    recommendations.push('Verify participant contact information');\n  }\n  \n  if (domainVerification.unapprovedDomains.length > 0) {\n    recommendations.push('Verify participant domain approvals');\n  }\n  \n  if (recommendations.length === 0) {\n    recommendations.push('All participants validated successfully');\n  }\n  \n  return recommendations;\n}\n\nreturn [{\n  json: participantReport\n}];"
+            },
+            "id": "create-participant-report",
+            "name": "Create Participant Report",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [
+                1120,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "conditions": {
+                    "options": {
+                        "caseSensitive": true,
+                        "leftValue": "",
+                        "typeValidation": "strict"
+                    },
+                    "conditions": [
+                        {
+                            "id": "all-valid",
+                            "leftValue": "={{ $json.overallStatus }}",
+                            "rightValue": "all_participants_valid",
+                            "operator": {
+                                "type": "string",
+                                "operation": "equal"
+                            }
+                        }
+                    ],
+                    "combinator": "and"
+                },
+                "options": {}
+            },
+            "id": "route-participant-status",
+            "name": "Route by Participant Status",
+            "type": "n8n-nodes-base.if",
+            "typeVersion": 1,
+            "position": [
+                1340,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "httpMethod": "POST",
+                "path": "database/create-participants",
+                "options": {}
+            },
+            "id": "create-participants-db",
+            "name": "Create Participants in Database",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                1560,
+                200
+            ]
+        },
+        {
+            "parameters": {
+                "httpMethod": "POST",
+                "path": "email/notify-participants",
+                "options": {}
+            },
+            "id": "notify-participants",
+            "name": "Notify Participants",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                1560,
+                400
+            ]
+        },
+        {
+            "parameters": {
+                "httpMethod": "POST",
+                "path": "email/request-participant-info",
+                "options": {}
+            },
+            "id": "request-participant-info",
+            "name": "Request Additional Participant Info",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                1560,
+                600
+            ]
+        },
+        {
+            "parameters": {
+                "jsCode": "// Handle case where no participants were found\nconst emailData = $input.first().json.emailData;\n\nconst noParticipantsResult = {\n  participants: [],\n  analysis: {\n    totalParticipants: 0,\n    categorizedParticipants: {},\n    requiredParticipants: [],\n    missingRequired: ['deponent', 'requesting_attorney'],\n    hasAllRequired: false,\n    primaryDeponent: null,\n    primaryAttorney: null,\n    supportStaff: [],\n    analysisCompletedAt: new Date().toISOString()\n  },\n  overallStatus: 'no_participants_found',\n  recommendations: ['Extract participant information from email content', 'Request participant details from sender'],\n  reportGeneratedAt: new Date().toISOString(),\n  workflowStep: 'participant-identification-no-participants'\n};\n\nreturn [{\n  json: noParticipantsResult\n}];"
+            },
+            "id": "handle-no-participants",
+            "name": "Handle No Participants Found",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [
+                680,
+                500
+            ]
+        },
+        {
+            "parameters": {
+                "jsCode": "// Log the participant identification completion\nconst result = $input.first().json;\n\n// Add completion metadata\nresult.workflowCompleted = true;\nresult.completedAt = new Date().toISOString();\n\n// Log completion\nconsole.log('Participant identification completed:', {\n  totalParticipants: result.participants.length,\n  status: result.overallStatus,\n  hasAllRequired: result.analysis.hasAllRequired,\n  recommendations: result.recommendations.length\n});\n\nreturn [{\n  json: result\n}];"
+            },
+            "id": "log-completion",
+            "name": "Log Participant Identification Completion",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [
+                1780,
+                300
+            ]
+        }
+    ],
+    "connections": {
+        "Extract Participants from Email": {
+            "main": [
+                [
+                    {
+                        "node": "Check if Participants Found",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Check if Participants Found": {
+            "main": [
+                [
+                    {
+                        "node": "Analyze and Categorize Participants",
+                        "type": "main",
+                        "index": 0
+                    }
+                ],
+                [
+                    {
+                        "node": "Handle No Participants Found",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Analyze and Categorize Participants": {
+            "main": [
+                [
+                    {
+                        "node": "Validate Participants in Database",
+                        "type": "main",
+                        "index": 0
+                    },
+                    {
+                        "node": "Verify Participant Domains",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Validate Participants in Database": {
+            "main": [
+                [
+                    {
+                        "node": "Create Participant Report",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Verify Participant Domains": {
+            "main": [
+                [
+                    {
+                        "node": "Create Participant Report",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Create Participant Report": {
+            "main": [
+                [
+                    {
+                        "node": "Route by Participant Status",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Route by Participant Status": {
+            "main": [
+                [
+                    {
+                        "node": "Create Participants in Database",
+                        "type": "main",
+                        "index": 0
+                    },
+                    {
+                        "node": "Notify Participants",
+                        "type": "main",
+                        "index": 0
+                    }
+                ],
+                [
+                    {
+                        "node": "Request Additional Participant Info",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Create Participants in Database": {
+            "main": [
+                [
+                    {
+                        "node": "Log Participant Identification Completion",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Notify Participants": {
+            "main": [
+                [
+                    {
+                        "node": "Log Participant Identification Completion",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Request Additional Participant Info": {
+            "main": [
+                [
+                    {
+                        "node": "Log Participant Identification Completion",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Handle No Participants Found": {
+            "main": [
+                [
+                    {
+                        "node": "Log Participant Identification Completion",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        }
+    },
+    "pinData": {},
+    "settings": {
+        "executionOrder": "v1"
+    },
+    "staticData": null,
+    "tags": [
+        {
+            "createdAt": "2024-01-01T00:00:00.000Z",
+            "updatedAt": "2024-01-01T00:00:00.000Z",
+            "id": "participant-workflow",
+            "name": "Participant Workflow"
+        }
+    ],
+    "triggerCount": 0,
+    "updatedAt": "2024-01-01T00:00:00.000Z",
+    "versionId": "1"
+}

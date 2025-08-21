@@ -1,0 +1,561 @@
+{
+    "name": "Deposition Request Initiation",
+    "nodes": [
+        {
+            "parameters": {
+                "pollTimes": {
+                    "item": [
+                        {
+                            "mode": "everyMinute"
+                        }
+                    ]
+                },
+                "options": {
+                    "includeSpamTrash": false,
+                    "markAsRead": false,
+                    "simple": false
+                }
+            },
+            "id": "gmail-trigger",
+            "name": "Gmail Trigger",
+            "type": "n8n-nodes-base.gmailTrigger",
+            "typeVersion": 1,
+            "position": [
+                240,
+                300
+            ],
+            "credentials": {
+                "gmailOAuth2Api": {
+                    "id": "gmail-credentials",
+                    "name": "Gmail OAuth2"
+                }
+            }
+        },
+        {
+            "parameters": {
+                "conditions": {
+                    "options": {
+                        "caseSensitive": true,
+                        "leftValue": "",
+                        "typeValidation": "strict"
+                    },
+                    "conditions": [
+                        {
+                            "id": "subject-filter",
+                            "leftValue": "={{ $json.subject }}",
+                            "rightValue": "deposition",
+                            "operator": {
+                                "type": "string",
+                                "operation": "contains"
+                            }
+                        }
+                    ],
+                    "combinator": "and"
+                },
+                "options": {}
+            },
+            "id": "email-filter",
+            "name": "Filter Deposition Emails",
+            "type": "n8n-nodes-base.if",
+            "typeVersion": 1,
+            "position": [
+                460,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "jsCode": "// Extract email data for processing\nconst emailData = {\n  id: $input.first().json.id,\n  subject: $input.first().json.subject,\n  from: $input.first().json.from,\n  to: $input.first().json.to,\n  cc: $input.first().json.cc,\n  body: $input.first().json.body,\n  receivedAt: $input.first().json.receivedAt,\n  labels: $input.first().json.labels || []\n};\n\n// Add processing metadata\nconst processingData = {\n  emailData: emailData,\n  processingStartedAt: new Date().toISOString(),\n  workflowId: 'deposition-request-initiation',\n  step: 'email-extraction'\n};\n\nreturn [{\n  json: processingData\n}];"
+            },
+            "id": "extract-email-data",
+            "name": "Extract Email Data",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [
+                680,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "httpMethod": "POST",
+                "path": "gemini/parse-email",
+                "options": {}
+            },
+            "id": "gemini-parse",
+            "name": "Parse Email with Gemini AI",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                900,
+                300
+            ],
+            "credentials": {
+                "httpBasicAuth": {
+                    "id": "gemini-api-credentials",
+                    "name": "Gemini API"
+                }
+            }
+        },
+        {
+            "parameters": {
+                "conditions": {
+                    "options": {
+                        "caseSensitive": true,
+                        "leftValue": "",
+                        "typeValidation": "strict"
+                    },
+                    "conditions": [
+                        {
+                            "id": "is-deposition-request",
+                            "leftValue": "={{ $json.parsedData.is_deposition_request }}",
+                            "rightValue": true,
+                            "operator": {
+                                "type": "boolean",
+                                "operation": "equal"
+                            }
+                        },
+                        {
+                            "id": "confidence-threshold",
+                            "leftValue": "={{ $json.parsedData.confidence_score }}",
+                            "rightValue": 0.7,
+                            "operator": {
+                                "type": "number",
+                                "operation": "gte"
+                            }
+                        }
+                    ],
+                    "combinator": "and"
+                },
+                "options": {}
+            },
+            "id": "validate-deposition-request",
+            "name": "Validate Deposition Request",
+            "type": "n8n-nodes-base.if",
+            "typeVersion": 1,
+            "position": [
+                1120,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "httpMethod": "POST",
+                "path": "email/validate",
+                "options": {}
+            },
+            "id": "email-validation",
+            "name": "Validate Email Content",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                1340,
+                200
+            ]
+        },
+        {
+            "parameters": {
+                "httpMethod": "POST",
+                "path": "participants/extract",
+                "options": {}
+            },
+            "id": "participant-extraction",
+            "name": "Extract Participants",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                1340,
+                400
+            ]
+        },
+        {
+            "parameters": {
+                "httpMethod": "POST",
+                "path": "domain/verify",
+                "options": {}
+            },
+            "id": "domain-verification",
+            "name": "Verify Domain",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                1340,
+                600
+            ]
+        },
+        {
+            "parameters": {
+                "jsCode": "// Combine all processing results\nconst emailData = $('Extract Email Data').first().json.emailData;\nconst parsedData = $('Parse Email with Gemini AI').first().json.parsedData;\nconst validationResult = $('Validate Email Content').first().json.validationResult;\nconst participants = $('Extract Participants').first().json.participants;\nconst domainVerification = $('Verify Domain').first().json.domainVerification;\n\n// Create comprehensive processing result\nconst processingResult = {\n  emailData: emailData,\n  parsedData: parsedData,\n  validationResult: validationResult,\n  participants: participants,\n  domainVerification: domainVerification,\n  processingCompletedAt: new Date().toISOString(),\n  overallStatus: determineOverallStatus(validationResult, domainVerification),\n  nextSteps: determineNextSteps(validationResult, domainVerification, participants)\n};\n\nfunction determineOverallStatus(validation, domainVerification) {\n  if (!domainVerification.isApproved) {\n    return 'rejected_unapproved_domain';\n  }\n  \n  if (!validation.isValid) {\n    return 'requires_manual_review';\n  }\n  \n  return 'approved_for_processing';\n}\n\nfunction determineNextSteps(validation, domainVerification, participants) {\n  const steps = [];\n  \n  if (!domainVerification.isApproved) {\n    steps.push('reject_request');\n    steps.push('notify_unapproved_domain');\n    return steps;\n  }\n  \n  if (!validation.isValid) {\n    steps.push('request_additional_information');\n    steps.push('send_validation_feedback');\n    return steps;\n  }\n  \n  steps.push('create_deposition_request');\n  steps.push('notify_participants');\n  steps.push('schedule_follow_up');\n  \n  return steps;\n}\n\nreturn [{\n  json: processingResult\n}];"
+            },
+            "id": "combine-results",
+            "name": "Combine Processing Results",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [
+                1560,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "conditions": {
+                    "options": {
+                        "caseSensitive": true,
+                        "leftValue": "",
+                        "typeValidation": "strict"
+                    },
+                    "conditions": [
+                        {
+                            "id": "status-approved",
+                            "leftValue": "={{ $json.overallStatus }}",
+                            "rightValue": "approved_for_processing",
+                            "operator": {
+                                "type": "string",
+                                "operation": "equal"
+                            }
+                        }
+                    ],
+                    "combinator": "and"
+                },
+                "options": {}
+            },
+            "id": "route-by-status",
+            "name": "Route by Processing Status",
+            "type": "n8n-nodes-base.if",
+            "typeVersion": 1,
+            "position": [
+                1780,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "httpMethod": "POST",
+                "path": "database/create-deposition-request",
+                "options": {}
+            },
+            "id": "create-deposition-request",
+            "name": "Create Deposition Request",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                2000,
+                200
+            ]
+        },
+        {
+            "parameters": {
+                "httpMethod": "POST",
+                "path": "database/create-participants",
+                "options": {}
+            },
+            "id": "create-participants",
+            "name": "Create Participants",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                2000,
+                400
+            ]
+        },
+        {
+            "parameters": {
+                "httpMethod": "POST",
+                "path": "scheduling/ledger-entry",
+                "options": {}
+            },
+            "id": "create-ledger-entry",
+            "name": "Create Scheduling Ledger Entry",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                2000,
+                600
+            ]
+        },
+        {
+            "parameters": {
+                "httpMethod": "POST",
+                "path": "email/send-confirmation",
+                "options": {}
+            },
+            "id": "send-confirmation",
+            "name": "Send Confirmation Email",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                2220,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "httpMethod": "POST",
+                "path": "email/send-validation-feedback",
+                "options": {}
+            },
+            "id": "send-validation-feedback",
+            "name": "Send Validation Feedback",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                2220,
+                500
+            ]
+        },
+        {
+            "parameters": {
+                "httpMethod": "POST",
+                "path": "email/send-rejection",
+                "options": {}
+            },
+            "id": "send-rejection",
+            "name": "Send Rejection Email",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                2220,
+                700
+            ]
+        },
+        {
+            "parameters": {
+                "jsCode": "// Log the final processing result\nconst result = $input.first().json;\n\n// Add final processing metadata\nresult.finalProcessingAt = new Date().toISOString();\nresult.workflowCompleted = true;\n\n// Log success\nconsole.log('Deposition request processing completed:', {\n  emailId: result.emailData.id,\n  status: result.overallStatus,\n  participants: result.participants.length,\n  domainApproved: result.domainVerification.isApproved\n});\n\nreturn [{\n  json: result\n}];"
+            },
+            "id": "log-completion",
+            "name": "Log Processing Completion",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [
+                2440,
+                300
+            ]
+        }
+    ],
+    "connections": {
+        "Gmail Trigger": {
+            "main": [
+                [
+                    {
+                        "node": "Filter Deposition Emails",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Filter Deposition Emails": {
+            "main": [
+                [
+                    {
+                        "node": "Extract Email Data",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Extract Email Data": {
+            "main": [
+                [
+                    {
+                        "node": "Parse Email with Gemini AI",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Parse Email with Gemini AI": {
+            "main": [
+                [
+                    {
+                        "node": "Validate Deposition Request",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Validate Deposition Request": {
+            "main": [
+                [
+                    {
+                        "node": "Validate Email Content",
+                        "type": "main",
+                        "index": 0
+                    },
+                    {
+                        "node": "Extract Participants",
+                        "type": "main",
+                        "index": 0
+                    },
+                    {
+                        "node": "Verify Domain",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Validate Email Content": {
+            "main": [
+                [
+                    {
+                        "node": "Combine Processing Results",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Extract Participants": {
+            "main": [
+                [
+                    {
+                        "node": "Combine Processing Results",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Verify Domain": {
+            "main": [
+                [
+                    {
+                        "node": "Combine Processing Results",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Combine Processing Results": {
+            "main": [
+                [
+                    {
+                        "node": "Route by Processing Status",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Route by Processing Status": {
+            "main": [
+                [
+                    {
+                        "node": "Create Deposition Request",
+                        "type": "main",
+                        "index": 0
+                    },
+                    {
+                        "node": "Create Participants",
+                        "type": "main",
+                        "index": 0
+                    },
+                    {
+                        "node": "Create Ledger Entry",
+                        "type": "main",
+                        "index": 0
+                    },
+                    {
+                        "node": "Send Confirmation Email",
+                        "type": "main",
+                        "index": 0
+                    }
+                ],
+                [
+                    {
+                        "node": "Send Validation Feedback",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Create Deposition Request": {
+            "main": [
+                [
+                    {
+                        "node": "Log Processing Completion",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Create Participants": {
+            "main": [
+                [
+                    {
+                        "node": "Log Processing Completion",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Create Ledger Entry": {
+            "main": [
+                [
+                    {
+                        "node": "Log Processing Completion",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Send Confirmation Email": {
+            "main": [
+                [
+                    {
+                        "node": "Log Processing Completion",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Send Validation Feedback": {
+            "main": [
+                [
+                    {
+                        "node": "Log Processing Completion",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Send Rejection Email": {
+            "main": [
+                [
+                    {
+                        "node": "Log Processing Completion",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        }
+    },
+    "pinData": {},
+    "settings": {
+        "executionOrder": "v1"
+    },
+    "staticData": null,
+    "tags": [
+        {
+            "createdAt": "2024-01-01T00:00:00.000Z",
+            "updatedAt": "2024-01-01T00:00:00.000Z",
+            "id": "deposition-workflow",
+            "name": "Deposition Workflow"
+        }
+    ],
+    "triggerCount": 1,
+    "updatedAt": "2024-01-01T00:00:00.000Z",
+    "versionId": "1"
+}

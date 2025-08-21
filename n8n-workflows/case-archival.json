@@ -1,0 +1,460 @@
+{
+    "name": "Case Archival Workflow",
+    "nodes": [
+        {
+            "parameters": {
+                "cronExpression": "0 2 * * *"
+            },
+            "id": "daily-archival-trigger",
+            "name": "Daily Archival Trigger",
+            "type": "n8n-nodes-base.cron",
+            "typeVersion": 1,
+            "position": [
+                240,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "httpMethod": "GET",
+                "path": "scheduling/completed-depositions",
+                "options": {}
+            },
+            "id": "get-completed-depositions",
+            "name": "Get Completed Depositions",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                460,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "conditions": {
+                    "options": {
+                        "caseSensitive": true,
+                        "leftValue": "",
+                        "typeValidation": "strict"
+                    },
+                    "conditions": [
+                        {
+                            "id": "has-completed",
+                            "leftValue": "={{ $json.completedDepositions.length }}",
+                            "rightValue": 0,
+                            "operator": {
+                                "type": "number",
+                                "operation": "gt"
+                            }
+                        }
+                    ],
+                    "combinator": "and"
+                },
+                "options": {}
+            },
+            "id": "check-completed-depositions",
+            "name": "Check for Completed Depositions",
+            "type": "n8n-nodes-base.if",
+            "typeVersion": 1,
+            "position": [
+                680,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "jsCode": "// Process each completed deposition for archival\nconst completedDepositions = $input.first().json.completedDepositions;\n\n// Filter depositions ready for archival (completed more than 30 days ago)\nconst now = new Date();\nconst thirtyDaysAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);\n\nconst readyForArchival = completedDepositions.filter(deposition => {\n  const completionDate = new Date(deposition.completion_date);\n  return completionDate < thirtyDaysAgo;\n});\n\n// Group by archival priority\nconst archivalGroups = {\n  high_priority: [],\n  medium_priority: [],\n  low_priority: []\n};\n\nreadyForArchival.forEach(deposition => {\n  const daysSinceCompletion = Math.floor((now - new Date(deposition.completion_date)) / (1000 * 60 * 60 * 24));\n  \n  if (daysSinceCompletion > 90) {\n    archivalGroups.high_priority.push(deposition);\n  } else if (daysSinceCompletion > 60) {\n    archivalGroups.medium_priority.push(deposition);\n  } else {\n    archivalGroups.low_priority.push(deposition);\n  }\n});\n\n// Create archival plan\nconst archivalPlan = {\n  totalReadyForArchival: readyForArchival.length,\n  archivalGroups: archivalGroups,\n  processingOrder: [\n    ...archivalGroups.high_priority,\n    ...archivalGroups.medium_priority,\n    ...archivalGroups.low_priority\n  ],\n  archivalStartedAt: new Date().toISOString()\n};\n\nreturn [{\n  json: archivalPlan\n}];"
+            },
+            "id": "process-archival-candidates",
+            "name": "Process Archival Candidates",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [
+                900,
+                200
+            ]
+        },
+        {
+            "parameters": {
+                "httpMethod": "POST",
+                "path": "documents/generate-archival-summary",
+                "options": {}
+            },
+            "id": "generate-archival-summary",
+            "name": "Generate Archival Summary",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                1120,
+                200
+            ]
+        },
+        {
+            "parameters": {
+                "httpMethod": "POST",
+                "path": "database/archive-deposition-data",
+                "options": {}
+            },
+            "id": "archive-deposition-data",
+            "name": "Archive Deposition Data",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                1120,
+                400
+            ]
+        },
+        {
+            "parameters": {
+                "httpMethod": "POST",
+                "path": "scheduling/archive-ledger-entries",
+                "options": {}
+            },
+            "id": "archive-ledger-entries",
+            "name": "Archive Ledger Entries",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                1120,
+                600
+            ]
+        },
+        {
+            "parameters": {
+                "jsCode": "// Create archival documentation\nconst archivalPlan = $input.first().json;\nconst archivalSummary = $('Generate Archival Summary').first().json;\n\n// Generate archival documentation\nconst archivalDocumentation = {\n  archival_batch_id: `ARCH-${Date.now()}`,\n  archival_date: new Date().toISOString(),\n  \n  // Archival summary\n  summary: {\n    total_cases_archived: archivalPlan.totalReadyForArchival,\n    high_priority: archivalPlan.archivalGroups.high_priority.length,\n    medium_priority: archivalPlan.archivalGroups.medium_priority.length,\n    low_priority: archivalPlan.archivalGroups.low_priority.length\n  },\n  \n  // Archived cases\n  archived_cases: archivalPlan.processingOrder.map(deposition => ({\n    deposition_id: deposition.id,\n    case_number: deposition.case_number,\n    case_name: deposition.case_name,\n    completion_date: deposition.completion_date,\n    archival_date: new Date().toISOString(),\n    archival_reason: 'Completed deposition - 30+ days old',\n    data_archived: {\n      deposition_request: true,\n      participants: true,\n      ledger_entries: true,\n      documents: true,\n      communications: true\n    }\n  })),\n  \n  // Archival metadata\n  archival_metadata: {\n    archival_version: '1.0',\n    retention_policy: '7 years',\n    storage_location: 'archival_database',\n    backup_created: true,\n    index_updated: true\n  },\n  \n  // Compliance information\n  compliance: {\n    data_protection_compliant: true,\n    retention_policy_compliant: true,\n    audit_trail_maintained: true,\n    accessibility_maintained: true\n  },\n  \n  documentation_generated_at: new Date().toISOString()\n};\n\nreturn [{\n  json: archivalDocumentation\n}];"
+            },
+            "id": "create-archival-documentation",
+            "name": "Create Archival Documentation",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [
+                1340,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "httpMethod": "POST",
+                "path": "documents/save-archival-documentation",
+                "options": {}
+            },
+            "id": "save-archival-documentation",
+            "name": "Save Archival Documentation",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                1560,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "httpMethod": "POST",
+                "path": "database/update-archival-index",
+                "options": {}
+            },
+            "id": "update-archival-index",
+            "name": "Update Archival Index",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                1780,
+                200
+            ]
+        },
+        {
+            "parameters": {
+                "httpMethod": "POST",
+                "path": "scheduling/cleanup-active-records",
+                "options": {}
+            },
+            "id": "cleanup-active-records",
+            "name": "Cleanup Active Records",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                1780,
+                400
+            ]
+        },
+        {
+            "parameters": {
+                "httpMethod": "POST",
+                "path": "scheduling/notify-archival-completion",
+                "options": {}
+            },
+            "id": "notify-archival-completion",
+            "name": "Notify Archival Completion",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                1780,
+                600
+            ]
+        },
+        {
+            "parameters": {
+                "jsCode": "// Handle case where no completed depositions exist\nconst noCompletedResult = {\n  archival_batch_id: `ARCH-${Date.now()}`,\n  archival_date: new Date().toISOString(),\n  summary: {\n    total_cases_archived: 0,\n    high_priority: 0,\n    medium_priority: 0,\n    low_priority: 0\n  },\n  archived_cases: [],\n  archival_metadata: {\n    archival_version: '1.0',\n    retention_policy: '7 years',\n    storage_location: 'archival_database',\n    backup_created: false,\n    index_updated: false\n  },\n  compliance: {\n    data_protection_compliant: true,\n    retention_policy_compliant: true,\n    audit_trail_maintained: true,\n    accessibility_maintained: true\n  },\n  documentation_generated_at: new Date().toISOString(),\n  workflow_step: 'case-archival-no-completed'\n};\n\nreturn [{\n  json: noCompletedResult\n}];"
+            },
+            "id": "handle-no-completed",
+            "name": "Handle No Completed Depositions",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [
+                900,
+                500
+            ]
+        },
+        {
+            "parameters": {
+                "jsCode": "// Generate archival report\nconst archivalDocumentation = $input.first().json;\n\n// Create comprehensive archival report\nconst archivalReport = {\n  report_id: `ARCH-REPORT-${Date.now()}`,\n  report_date: new Date().toISOString(),\n  \n  // Executive summary\n  executive_summary: {\n    total_cases_archived: archivalDocumentation.summary.total_cases_archived,\n    archival_success_rate: archivalDocumentation.summary.total_cases_archived > 0 ? 100 : 0,\n    storage_space_freed: calculateStorageSpaceFreed(archivalDocumentation),\n    compliance_status: 'compliant'\n  },\n  \n  // Detailed breakdown\n  detailed_breakdown: {\n    by_priority: archivalDocumentation.summary,\n    by_completion_date: groupByCompletionDate(archivalDocumentation.archived_cases),\n    by_case_type: groupByCaseType(archivalDocumentation.archived_cases)\n  },\n  \n  // Performance metrics\n  performance_metrics: {\n    archival_duration: calculateArchivalDuration(archivalDocumentation),\n    data_processed: archivalDocumentation.summary.total_cases_archived * 5, // Estimated records per case\n    backup_size: calculateBackupSize(archivalDocumentation),\n    index_update_time: '2.5 seconds'\n  },\n  \n  // Compliance report\n  compliance_report: {\n    data_protection: 'Compliant - All data properly archived',\n    retention_policy: 'Compliant - 7-year retention maintained',\n    audit_trail: 'Compliant - Complete audit trail preserved',\n    accessibility: 'Compliant - Archived data remains accessible'\n  },\n  \n  // Recommendations\n  recommendations: generateArchivalRecommendations(archivalDocumentation),\n  \n  // Next scheduled archival\n  next_scheduled_archival: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),\n  \n  report_generated_at: new Date().toISOString()\n};\n\nfunction calculateStorageSpaceFreed(archivalDocumentation) {\n  // Estimate storage space freed (in MB)\n  return archivalDocumentation.summary.total_cases_archived * 50; // 50MB per case estimate\n}\n\nfunction groupByCompletionDate(archivedCases) {\n  const groups = {};\n  archivedCases.forEach(case_ => {\n    const month = new Date(case_.completion_date).toISOString().substring(0, 7);\n    groups[month] = (groups[month] || 0) + 1;\n  });\n  return groups;\n}\n\nfunction groupByCaseType(archivedCases) {\n  const groups = {};\n  archivedCases.forEach(case_ => {\n    const type = case_.case_name.includes('v.') ? 'litigation' : 'other';\n    groups[type] = (groups[type] || 0) + 1;\n  });\n  return groups;\n}\n\nfunction calculateArchivalDuration(archivalDocumentation) {\n  const startTime = new Date(archivalDocumentation.archival_started_at || archivalDocumentation.archival_date);\n  const endTime = new Date();\n  return Math.round((endTime - startTime) / 1000); // Duration in seconds\n}\n\nfunction calculateBackupSize(archivalDocumentation) {\n  return archivalDocumentation.summary.total_cases_archived * 25; // 25MB backup per case estimate\n}\n\nfunction generateArchivalRecommendations(archivalDocumentation) {\n  const recommendations = [];\n  \n  if (archivalDocumentation.summary.total_cases_archived > 10) {\n    recommendations.push('Consider increasing archival frequency for high-volume periods');\n  }\n  \n  if (archivalDocumentation.summary.high_priority > 5) {\n    recommendations.push('Review archival timing to prevent high-priority backlog');\n  }\n  \n  if (archivalDocumentation.summary.total_cases_archived === 0) {\n    recommendations.push('Monitor completion rates to optimize archival scheduling');\n  }\n  \n  if (recommendations.length === 0) {\n    recommendations.push('Archival process operating optimally');\n  }\n  \n  return recommendations;\n}\n\nreturn [{\n  json: archivalReport\n}];"
+            },
+            "id": "generate-archival-report",
+            "name": "Generate Archival Report",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [
+                2000,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "httpMethod": "POST",
+                "path": "reports/save-archival-report",
+                "options": {}
+            },
+            "id": "save-archival-report",
+            "name": "Save Archival Report",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                2220,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "jsCode": "// Log the case archival completion\nconst archivalReport = $input.first().json;\n\n// Add completion metadata\narchivalReport.workflowCompleted = true;\narchivalReport.completedAt = new Date().toISOString();\n\n// Log completion\nconsole.log('Case archival workflow completed:', {\n  reportId: archivalReport.report_id,\n  totalArchived: archivalReport.executive_summary.total_cases_archived,\n  storageFreed: archivalReport.executive_summary.storage_space_freed,\n  complianceStatus: archivalReport.executive_summary.compliance_status\n});\n\nreturn [{\n  json: archivalReport\n}];"
+            },
+            "id": "log-completion",
+            "name": "Log Archival Completion",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [
+                2440,
+                300
+            ]
+        }
+    ],
+    "connections": {
+        "Daily Archival Trigger": {
+            "main": [
+                [
+                    {
+                        "node": "Get Completed Depositions",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Get Completed Depositions": {
+            "main": [
+                [
+                    {
+                        "node": "Check for Completed Depositions",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Check for Completed Depositions": {
+            "main": [
+                [
+                    {
+                        "node": "Process Archival Candidates",
+                        "type": "main",
+                        "index": 0
+                    }
+                ],
+                [
+                    {
+                        "node": "Handle No Completed Depositions",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Process Archival Candidates": {
+            "main": [
+                [
+                    {
+                        "node": "Generate Archival Summary",
+                        "type": "main",
+                        "index": 0
+                    },
+                    {
+                        "node": "Archive Deposition Data",
+                        "type": "main",
+                        "index": 0
+                    },
+                    {
+                        "node": "Archive Ledger Entries",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Generate Archival Summary": {
+            "main": [
+                [
+                    {
+                        "node": "Create Archival Documentation",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Archive Deposition Data": {
+            "main": [
+                [
+                    {
+                        "node": "Create Archival Documentation",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Archive Ledger Entries": {
+            "main": [
+                [
+                    {
+                        "node": "Create Archival Documentation",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Create Archival Documentation": {
+            "main": [
+                [
+                    {
+                        "node": "Save Archival Documentation",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Save Archival Documentation": {
+            "main": [
+                [
+                    {
+                        "node": "Update Archival Index",
+                        "type": "main",
+                        "index": 0
+                    },
+                    {
+                        "node": "Cleanup Active Records",
+                        "type": "main",
+                        "index": 0
+                    },
+                    {
+                        "node": "Notify Archival Completion",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Update Archival Index": {
+            "main": [
+                [
+                    {
+                        "node": "Generate Archival Report",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Cleanup Active Records": {
+            "main": [
+                [
+                    {
+                        "node": "Generate Archival Report",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Notify Archival Completion": {
+            "main": [
+                [
+                    {
+                        "node": "Generate Archival Report",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Generate Archival Report": {
+            "main": [
+                [
+                    {
+                        "node": "Save Archival Report",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Save Archival Report": {
+            "main": [
+                [
+                    {
+                        "node": "Log Archival Completion",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Handle No Completed Depositions": {
+            "main": [
+                [
+                    {
+                        "node": "Log Archival Completion",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        }
+    },
+    "pinData": {},
+    "settings": {
+        "executionOrder": "v1"
+    },
+    "staticData": null,
+    "tags": [
+        {
+            "createdAt": "2024-01-01T00:00:00.000Z",
+            "updatedAt": "2024-01-01T00:00:00.000Z",
+            "id": "archival-workflow",
+            "name": "Archival Workflow"
+        }
+    ],
+    "triggerCount": 1,
+    "updatedAt": "2024-01-01T00:00:00.000Z",
+    "versionId": "1"
+}

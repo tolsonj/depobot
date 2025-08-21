@@ -1,0 +1,336 @@
+{
+    "name": "Scheduling Ledger Update Workflow",
+    "nodes": [
+        {
+            "parameters": {
+                "jsCode": "// Extract scheduling data from the deposition request\nconst depositionData = $input.first().json;\n\n// Create scheduling ledger entry data\nconst ledgerEntry = {\n  deposition_request_id: depositionData.id,\n  event_type: 'deposition_request_received',\n  event_description: 'Deposition request received and processed',\n  event_details: {\n    case_number: depositionData.case_number,\n    case_name: depositionData.case_name,\n    deponent_name: depositionData.deponent_name,\n    requesting_attorney: depositionData.requesting_attorney,\n    requesting_firm: depositionData.requesting_firm,\n    date_range: depositionData.date_range,\n    location_preferences: depositionData.location_preferences,\n    special_requirements: depositionData.special_requirements,\n    participants_count: depositionData.participants?.length || 0,\n    validation_score: depositionData.validationResult?.score || 0,\n    domain_approved: depositionData.domainVerification?.isApproved || false\n  },\n  status: 'completed',\n  priority: 'high',\n  created_by: 'system',\n  created_at: new Date().toISOString(),\n  workflow_step: 'scheduling-ledger-update'\n};\n\nreturn [{\n  json: ledgerEntry\n}];"
+            },
+            "id": "create-ledger-entry",
+            "name": "Create Scheduling Ledger Entry",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [
+                240,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "httpMethod": "POST",
+                "path": "scheduling/ledger-entry",
+                "options": {}
+            },
+            "id": "save-ledger-entry",
+            "name": "Save Ledger Entry to Database",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                460,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "jsCode": "// Create additional ledger entries for different events\nconst depositionData = $input.first().json;\nconst ledgerEntry = $('Create Scheduling Ledger Entry').first().json;\n\nconst additionalEntries = [];\n\n// Entry for participant validation\nif (depositionData.participants && depositionData.participants.length > 0) {\n  additionalEntries.push({\n    deposition_request_id: depositionData.id,\n    event_type: 'participants_validated',\n    event_description: 'Participant information validated and processed',\n    event_details: {\n      total_participants: depositionData.participants.length,\n      deponents: depositionData.participants.filter(p => p.category === 'deponent').length,\n      attorneys: depositionData.participants.filter(p => p.category === 'attorney').length,\n      support_staff: depositionData.participants.filter(p => p.category === 'support').length,\n      validation_status: depositionData.participantReport?.overallStatus || 'unknown'\n    },\n    status: 'completed',\n    priority: 'medium',\n    created_by: 'system',\n    created_at: new Date().toISOString()\n  });\n}\n\n// Entry for domain verification\nif (depositionData.domainVerification) {\n  additionalEntries.push({\n    deposition_request_id: depositionData.id,\n    event_type: 'domain_verification_completed',\n    event_description: 'Domain verification completed',\n    event_details: {\n      domain: depositionData.domainVerification.domain,\n      is_approved: depositionData.domainVerification.isApproved,\n      verification_method: depositionData.domainVerification.verificationMethod,\n      confidence: depositionData.domainVerification.confidence,\n      reason: depositionData.domainVerification.reason\n    },\n    status: 'completed',\n    priority: 'high',\n    created_by: 'system',\n    created_at: new Date().toISOString()\n  });\n}\n\n// Entry for email validation\nif (depositionData.validationResult) {\n  additionalEntries.push({\n    deposition_request_id: depositionData.id,\n    event_type: 'email_validation_completed',\n    event_description: 'Email content validation completed',\n    event_details: {\n      validation_score: depositionData.validationResult.score,\n      is_valid: depositionData.validationResult.isValid,\n      missing_fields: depositionData.validationResult.missingFields,\n      invalid_fields: depositionData.validationResult.invalidFields,\n      overall_quality: depositionData.validationResult.overallQuality,\n      recommendations: depositionData.validationResult.recommendations\n    },\n    status: 'completed',\n    priority: 'medium',\n    created_by: 'system',\n    created_at: new Date().toISOString()\n  });\n}\n\n// Entry for workflow completion\nadditionalEntries.push({\n  deposition_request_id: depositionData.id,\n  event_type: 'workflow_completed',\n  event_description: 'Deposition request processing workflow completed',\n  event_details: {\n    overall_status: depositionData.overallStatus,\n    next_steps: depositionData.nextSteps,\n    processing_duration: new Date() - new Date(depositionData.processingStartedAt),\n    workflow_version: '1.0'\n  },\n  status: 'completed',\n  priority: 'high',\n  created_by: 'system',\n  created_at: new Date().toISOString()\n});\n\nreturn [{\n  json: {\n    mainEntry: ledgerEntry,\n    additionalEntries: additionalEntries,\n    totalEntries: additionalEntries.length + 1\n  }\n}];"
+            },
+            "id": "create-additional-entries",
+            "name": "Create Additional Ledger Entries",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [
+                680,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "httpMethod": "POST",
+                "path": "scheduling/bulk-ledger-entries",
+                "options": {}
+            },
+            "id": "save-additional-entries",
+            "name": "Save Additional Ledger Entries",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                900,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "jsCode": "// Generate scheduling timeline and milestones\nconst depositionData = $input.first().json;\nconst ledgerEntries = $('Create Additional Ledger Entries').first().json;\n\n// Calculate estimated timeline based on deposition data\nconst timeline = generateSchedulingTimeline(depositionData);\n\n// Create milestone entries\nconst milestoneEntries = timeline.milestones.map(milestone => ({\n  deposition_request_id: depositionData.id,\n  event_type: 'scheduling_milestone',\n  event_description: milestone.description,\n  event_details: {\n    milestone_type: milestone.type,\n    estimated_date: milestone.estimatedDate,\n    required_actions: milestone.requiredActions,\n    dependencies: milestone.dependencies,\n    priority: milestone.priority\n  },\n  status: 'pending',\n  priority: milestone.priority,\n  created_by: 'system',\n  created_at: new Date().toISOString(),\n  scheduled_for: milestone.estimatedDate\n}));\n\nfunction generateSchedulingTimeline(depositionData) {\n  const now = new Date();\n  const timeline = {\n    startDate: now,\n    estimatedCompletion: null,\n    milestones: []\n  };\n  \n  // Add immediate milestones\n  timeline.milestones.push({\n    type: 'initial_contact',\n    description: 'Initial contact with all participants',\n    estimatedDate: new Date(now.getTime() + 24 * 60 * 60 * 1000), // 1 day\n    requiredActions: ['Send confirmation emails', 'Request availability'],\n    dependencies: [],\n    priority: 'high'\n  });\n  \n  timeline.milestones.push({\n    type: 'availability_collection',\n    description: 'Collect availability from all participants',\n    estimatedDate: new Date(now.getTime() + 3 * 24 * 60 * 60 * 1000), // 3 days\n    requiredActions: ['Follow up on availability', 'Identify conflicts'],\n    dependencies: ['initial_contact'],\n    priority: 'high'\n  });\n  \n  timeline.milestones.push({\n    type: 'date_confirmation',\n    description: 'Confirm deposition date and time',\n    estimatedDate: new Date(now.getTime() + 5 * 24 * 60 * 60 * 1000), // 5 days\n    requiredActions: ['Send date confirmation', 'Reserve resources'],\n    dependencies: ['availability_collection'],\n    priority: 'high'\n  });\n  \n  timeline.milestones.push({\n    type: 'logistics_setup',\n    description: 'Set up logistics and resources',\n    estimatedDate: new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000), // 7 days\n    requiredActions: ['Reserve location', 'Arrange equipment', 'Confirm support staff'],\n    dependencies: ['date_confirmation'],\n    priority: 'medium'\n  });\n  \n  timeline.milestones.push({\n    type: 'final_confirmation',\n    description: 'Final confirmation and reminders',\n    estimatedDate: new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000), // 14 days\n    requiredActions: ['Send final reminders', 'Confirm attendance'],\n    dependencies: ['logistics_setup'],\n    priority: 'medium'\n  });\n  \n  timeline.estimatedCompletion = new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000);\n  \n  return timeline;\n}\n\nreturn [{\n  json: {\n    timeline: timeline,\n    milestoneEntries: milestoneEntries,\n    totalMilestones: milestoneEntries.length\n  }\n}];"
+            },
+            "id": "generate-timeline",
+            "name": "Generate Scheduling Timeline",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [
+                1120,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "httpMethod": "POST",
+                "path": "scheduling/milestones",
+                "options": {}
+            },
+            "id": "save-milestones",
+            "name": "Save Scheduling Milestones",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                1340,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "jsCode": "// Create audit trail summary\nconst depositionData = $input.first().json;\nconst ledgerEntries = $('Create Additional Ledger Entries').first().json;\nconst timeline = $('Generate Scheduling Timeline').first().json;\n\n// Compile audit trail\nconst auditTrail = {\n  deposition_request_id: depositionData.id,\n  case_number: depositionData.case_number,\n  case_name: depositionData.case_name,\n  processing_started: depositionData.processingStartedAt,\n  processing_completed: new Date().toISOString(),\n  total_ledger_entries: ledgerEntries.totalEntries,\n  total_milestones: timeline.totalMilestones,\n  workflow_steps: [\n    'email_received',\n    'ai_parsing',\n    'validation',\n    'participant_extraction',\n    'domain_verification',\n    'ledger_creation',\n    'timeline_generation'\n  ],\n  status_summary: {\n    email_valid: depositionData.validationResult?.isValid || false,\n    domain_approved: depositionData.domainVerification?.isApproved || false,\n    participants_valid: depositionData.participantReport?.overallStatus === 'all_participants_valid',\n    overall_status: depositionData.overallStatus\n  },\n  next_actions: depositionData.nextSteps || [],\n  estimated_completion: timeline.timeline.estimatedCompletion,\n  audit_created_at: new Date().toISOString()\n};\n\n// Log audit trail creation\nconsole.log('Scheduling ledger audit trail created:', {\n  depositionId: auditTrail.deposition_request_id,\n  totalEntries: auditTrail.total_ledger_entries,\n  totalMilestones: auditTrail.total_milestones,\n  overallStatus: auditTrail.status_summary.overall_status\n});\n\nreturn [{\n  json: auditTrail\n}];"
+            },
+            "id": "create-audit-trail",
+            "name": "Create Audit Trail Summary",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [
+                1560,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "httpMethod": "POST",
+                "path": "scheduling/audit-trail",
+                "options": {}
+            },
+            "id": "save-audit-trail",
+            "name": "Save Audit Trail",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                1780,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "conditions": {
+                    "options": {
+                        "caseSensitive": true,
+                        "leftValue": "",
+                        "typeValidation": "strict"
+                    },
+                    "conditions": [
+                        {
+                            "id": "has-milestones",
+                            "leftValue": "={{ $json.totalMilestones }}",
+                            "rightValue": 0,
+                            "operator": {
+                                "type": "number",
+                                "operation": "gt"
+                            }
+                        }
+                    ],
+                    "combinator": "and"
+                },
+                "options": {}
+            },
+            "id": "check-milestones",
+            "name": "Check if Milestones Created",
+            "type": "n8n-nodes-base.if",
+            "typeVersion": 1,
+            "position": [
+                2000,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "httpMethod": "POST",
+                "path": "scheduling/setup-reminders",
+                "options": {}
+            },
+            "id": "setup-reminders",
+            "name": "Setup Automated Reminders",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                2220,
+                200
+            ]
+        },
+        {
+            "parameters": {
+                "httpMethod": "POST",
+                "path": "scheduling/notify-coordinator",
+                "options": {}
+            },
+            "id": "notify-coordinator",
+            "name": "Notify Scheduling Coordinator",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                2220,
+                400
+            ]
+        },
+        {
+            "parameters": {
+                "jsCode": "// Log the scheduling ledger update completion\nconst auditTrail = $input.first().json;\n\n// Add completion metadata\nauditTrail.workflowCompleted = true;\nauditTrail.completedAt = new Date().toISOString();\n\n// Log completion\nconsole.log('Scheduling ledger update completed:', {\n  depositionId: auditTrail.deposition_request_id,\n  totalEntries: auditTrail.total_ledger_entries,\n  totalMilestones: auditTrail.total_milestones,\n  overallStatus: auditTrail.status_summary.overall_status,\n  estimatedCompletion: auditTrail.estimated_completion\n});\n\nreturn [{\n  json: auditTrail\n}];"
+            },
+            "id": "log-completion",
+            "name": "Log Scheduling Ledger Completion",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [
+                2440,
+                300
+            ]
+        }
+    ],
+    "connections": {
+        "Create Scheduling Ledger Entry": {
+            "main": [
+                [
+                    {
+                        "node": "Save Ledger Entry to Database",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Save Ledger Entry to Database": {
+            "main": [
+                [
+                    {
+                        "node": "Create Additional Ledger Entries",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Create Additional Ledger Entries": {
+            "main": [
+                [
+                    {
+                        "node": "Save Additional Ledger Entries",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Save Additional Ledger Entries": {
+            "main": [
+                [
+                    {
+                        "node": "Generate Scheduling Timeline",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Generate Scheduling Timeline": {
+            "main": [
+                [
+                    {
+                        "node": "Save Scheduling Milestones",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Save Scheduling Milestones": {
+            "main": [
+                [
+                    {
+                        "node": "Create Audit Trail Summary",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Create Audit Trail Summary": {
+            "main": [
+                [
+                    {
+                        "node": "Save Audit Trail",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Save Audit Trail": {
+            "main": [
+                [
+                    {
+                        "node": "Check if Milestones Created",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Check if Milestones Created": {
+            "main": [
+                [
+                    {
+                        "node": "Setup Automated Reminders",
+                        "type": "main",
+                        "index": 0
+                    },
+                    {
+                        "node": "Notify Scheduling Coordinator",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Setup Automated Reminders": {
+            "main": [
+                [
+                    {
+                        "node": "Log Scheduling Ledger Completion",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Notify Scheduling Coordinator": {
+            "main": [
+                [
+                    {
+                        "node": "Log Scheduling Ledger Completion",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        }
+    },
+    "pinData": {},
+    "settings": {
+        "executionOrder": "v1"
+    },
+    "staticData": null,
+    "tags": [
+        {
+            "createdAt": "2024-01-01T00:00:00.000Z",
+            "updatedAt": "2024-01-01T00:00:00.000Z",
+            "id": "scheduling-workflow",
+            "name": "Scheduling Workflow"
+        }
+    ],
+    "triggerCount": 0,
+    "updatedAt": "2024-01-01T00:00:00.000Z",
+    "versionId": "1"
+}

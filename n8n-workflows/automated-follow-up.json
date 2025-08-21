@@ -1,0 +1,434 @@
+{
+    "name": "Automated Follow-up Workflow",
+    "nodes": [
+        {
+            "parameters": {
+                "cronExpression": "0 9 * * *"
+            },
+            "id": "daily-trigger",
+            "name": "Daily Follow-up Trigger",
+            "type": "n8n-nodes-base.cron",
+            "typeVersion": 1,
+            "position": [
+                240,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "httpMethod": "GET",
+                "path": "scheduling/pending-follow-ups",
+                "options": {}
+            },
+            "id": "get-pending-followups",
+            "name": "Get Pending Follow-ups",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                460,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "conditions": {
+                    "options": {
+                        "caseSensitive": true,
+                        "leftValue": "",
+                        "typeValidation": "strict"
+                    },
+                    "conditions": [
+                        {
+                            "id": "has-pending",
+                            "leftValue": "={{ $json.pendingFollowUps.length }}",
+                            "rightValue": 0,
+                            "operator": {
+                                "type": "number",
+                                "operation": "gt"
+                            }
+                        }
+                    ],
+                    "combinator": "and"
+                },
+                "options": {}
+            },
+            "id": "check-pending-followups",
+            "name": "Check for Pending Follow-ups",
+            "type": "n8n-nodes-base.if",
+            "typeVersion": 1,
+            "position": [
+                680,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "jsCode": "// Process each pending follow-up\nconst pendingFollowUps = $input.first().json.pendingFollowUps;\n\n// Group follow-ups by type and priority\nconst groupedFollowUps = {\n  high_priority: [],\n  medium_priority: [],\n  low_priority: [],\n  overdue: []\n};\n\nconst now = new Date();\n\npendingFollowUps.forEach(followUp => {\n  const dueDate = new Date(followUp.due_date);\n  const daysOverdue = Math.floor((now - dueDate) / (1000 * 60 * 60 * 24));\n  \n  if (daysOverdue > 3) {\n    groupedFollowUps.overdue.push(followUp);\n  } else if (followUp.priority === 'high') {\n    groupedFollowUps.high_priority.push(followUp);\n  } else if (followUp.priority === 'medium') {\n    groupedFollowUps.medium_priority.push(followUp);\n  } else {\n    groupedFollowUps.low_priority.push(followUp);\n  }\n});\n\n// Create processing plan\nconst processingPlan = {\n  totalFollowUps: pendingFollowUps.length,\n  groupedFollowUps: groupedFollowUps,\n  processingOrder: [\n    ...groupedFollowUps.overdue,\n    ...groupedFollowUps.high_priority,\n    ...groupedFollowUps.medium_priority,\n    ...groupedFollowUps.low_priority\n  ],\n  processingStartedAt: new Date().toISOString()\n};\n\nreturn [{\n  json: processingPlan\n}];"
+            },
+            "id": "process-followups",
+            "name": "Process Follow-ups by Priority",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [
+                900,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "httpMethod": "POST",
+                "path": "email/send-follow-up",
+                "options": {}
+            },
+            "id": "send-followup-email",
+            "name": "Send Follow-up Email",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                1120,
+                200
+            ]
+        },
+        {
+            "parameters": {
+                "httpMethod": "POST",
+                "path": "scheduling/update-followup-status",
+                "options": {}
+            },
+            "id": "update-followup-status",
+            "name": "Update Follow-up Status",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                1120,
+                400
+            ]
+        },
+        {
+            "parameters": {
+                "httpMethod": "POST",
+                "path": "scheduling/schedule-next-followup",
+                "options": {}
+            },
+            "id": "schedule-next-followup",
+            "name": "Schedule Next Follow-up",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                1120,
+                600
+            ]
+        },
+        {
+            "parameters": {
+                "jsCode": "// Handle overdue follow-ups with escalation\nconst overdueFollowUps = $input.first().json.groupedFollowUps.overdue;\n\nif (overdueFollowUps.length === 0) {\n  return [{\n    json: {\n      escalatedFollowUps: [],\n      escalationRequired: false\n    }\n  }];\n}\n\n// Create escalation plan\nconst escalationPlan = {\n  escalatedFollowUps: overdueFollowUps.map(followUp => ({\n    ...followUp,\n    escalation_level: determineEscalationLevel(followUp),\n    escalation_actions: generateEscalationActions(followUp),\n    escalated_at: new Date().toISOString()\n  })),\n  escalationRequired: true,\n  totalEscalated: overdueFollowUps.length\n};\n\nfunction determineEscalationLevel(followUp) {\n  const daysOverdue = Math.floor((new Date() - new Date(followUp.due_date)) / (1000 * 60 * 60 * 24));\n  \n  if (daysOverdue > 7) return 'critical';\n  if (daysOverdue > 5) return 'high';\n  if (daysOverdue > 3) return 'medium';\n  return 'low';\n}\n\nfunction generateEscalationActions(followUp) {\n  const escalationLevel = determineEscalationLevel(followUp);\n  const actions = [];\n  \n  switch (escalationLevel) {\n    case 'critical':\n      actions.push('Send urgent notification to scheduling coordinator');\n      actions.push('Send escalation email to requesting attorney');\n      actions.push('Create manual intervention task');\n      break;\n    case 'high':\n      actions.push('Send priority follow-up email');\n      actions.push('Notify scheduling coordinator');\n      break;\n    case 'medium':\n      actions.push('Send reminder email with urgency note');\n      break;\n    default:\n      actions.push('Send standard follow-up email');\n  }\n  \n  return actions;\n}\n\nreturn [{\n  json: escalationPlan\n}];"
+            },
+            "id": "handle-escalations",
+            "name": "Handle Escalations",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [
+                1340,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "httpMethod": "POST",
+                "path": "email/send-escalation",
+                "options": {}
+            },
+            "id": "send-escalation-email",
+            "name": "Send Escalation Email",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                1560,
+                200
+            ]
+        },
+        {
+            "parameters": {
+                "httpMethod": "POST",
+                "path": "scheduling/notify-coordinator-escalation",
+                "options": {}
+            },
+            "id": "notify-coordinator-escalation",
+            "name": "Notify Coordinator of Escalation",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                1560,
+                400
+            ]
+        },
+        {
+            "parameters": {
+                "httpMethod": "POST",
+                "path": "scheduling/create-manual-task",
+                "options": {}
+            },
+            "id": "create-manual-task",
+            "name": "Create Manual Intervention Task",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                1560,
+                600
+            ]
+        },
+        {
+            "parameters": {
+                "jsCode": "// Generate follow-up summary report\nconst processingPlan = $('Process Follow-ups by Priority').first().json;\nconst escalationPlan = $('Handle Escalations').first().json;\n\n// Compile summary\nconst followUpSummary = {\n  processing_date: new Date().toISOString(),\n  total_follow_ups_processed: processingPlan.totalFollowUps,\n  \n  // Breakdown by priority\n  priority_breakdown: {\n    overdue: processingPlan.groupedFollowUps.overdue.length,\n    high_priority: processingPlan.groupedFollowUps.high_priority.length,\n    medium_priority: processingPlan.groupedFollowUps.medium_priority.length,\n    low_priority: processingPlan.groupedFollowUps.low_priority.length\n  },\n  \n  // Escalation summary\n  escalation_summary: {\n    escalated_count: escalationPlan.totalEscalated || 0,\n    escalation_required: escalationPlan.escalationRequired || false,\n    critical_escalations: escalationPlan.escalatedFollowUps?.filter(f => f.escalation_level === 'critical').length || 0,\n    high_escalations: escalationPlan.escalatedFollowUps?.filter(f => f.escalation_level === 'high').length || 0\n  },\n  \n  // Performance metrics\n  performance_metrics: {\n    emails_sent: processingPlan.totalFollowUps,\n    escalations_triggered: escalationPlan.totalEscalated || 0,\n    manual_tasks_created: escalationPlan.escalatedFollowUps?.filter(f => f.escalation_level === 'critical').length || 0,\n    processing_duration: new Date() - new Date(processingPlan.processingStartedAt)\n  },\n  \n  // Recommendations\n  recommendations: generateFollowUpRecommendations(processingPlan, escalationPlan),\n  \n  summary_generated_at: new Date().toISOString()\n};\n\nfunction generateFollowUpRecommendations(processingPlan, escalationPlan) {\n  const recommendations = [];\n  \n  if (escalationPlan.totalEscalated > 0) {\n    recommendations.push('Review escalation patterns to identify systemic issues');\n  }\n  \n  if (processingPlan.groupedFollowUps.overdue.length > 5) {\n    recommendations.push('Consider increasing follow-up frequency for high-priority items');\n  }\n  \n  if (processingPlan.totalFollowUps > 50) {\n    recommendations.push('Consider batch processing for efficiency');\n  }\n  \n  if (recommendations.length === 0) {\n    recommendations.push('Follow-up system operating normally');\n  }\n  \n  return recommendations;\n}\n\nreturn [{\n  json: followUpSummary\n}];"
+            },
+            "id": "generate-followup-summary",
+            "name": "Generate Follow-up Summary",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [
+                1780,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "httpMethod": "POST",
+                "path": "scheduling/save-followup-summary",
+                "options": {}
+            },
+            "id": "save-followup-summary",
+            "name": "Save Follow-up Summary",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                2000,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "jsCode": "// Handle case where no pending follow-ups exist\nconst noFollowUpsResult = {\n  processing_date: new Date().toISOString(),\n  total_follow_ups_processed: 0,\n  priority_breakdown: {\n    overdue: 0,\n    high_priority: 0,\n    medium_priority: 0,\n    low_priority: 0\n  },\n  escalation_summary: {\n    escalated_count: 0,\n    escalation_required: false,\n    critical_escalations: 0,\n    high_escalations: 0\n  },\n  performance_metrics: {\n    emails_sent: 0,\n    escalations_triggered: 0,\n    manual_tasks_created: 0,\n    processing_duration: 0\n  },\n  recommendations: ['No pending follow-ups to process'],\n  summary_generated_at: new Date().toISOString(),\n  workflow_step: 'automated-follow-up-no-pending'\n};\n\nreturn [{\n  json: noFollowUpsResult\n}];"
+            },
+            "id": "handle-no-followups",
+            "name": "Handle No Pending Follow-ups",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [
+                900,
+                500
+            ]
+        },
+        {
+            "parameters": {
+                "jsCode": "// Log the automated follow-up completion\nconst summary = $input.first().json;\n\n// Add completion metadata\nsummary.workflowCompleted = true;\nsummary.completedAt = new Date().toISOString();\n\n// Log completion\nconsole.log('Automated follow-up workflow completed:', {\n  totalProcessed: summary.total_follow_ups_processed,\n  escalatedCount: summary.escalation_summary.escalated_count,\n  criticalEscalations: summary.escalation_summary.critical_escalations,\n  recommendations: summary.recommendations.length\n});\n\nreturn [{\n  json: summary\n}];"
+            },
+            "id": "log-completion",
+            "name": "Log Follow-up Completion",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [
+                2220,
+                300
+            ]
+        }
+    ],
+    "connections": {
+        "Daily Follow-up Trigger": {
+            "main": [
+                [
+                    {
+                        "node": "Get Pending Follow-ups",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Get Pending Follow-ups": {
+            "main": [
+                [
+                    {
+                        "node": "Check for Pending Follow-ups",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Check for Pending Follow-ups": {
+            "main": [
+                [
+                    {
+                        "node": "Process Follow-ups by Priority",
+                        "type": "main",
+                        "index": 0
+                    }
+                ],
+                [
+                    {
+                        "node": "Handle No Pending Follow-ups",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Process Follow-ups by Priority": {
+            "main": [
+                [
+                    {
+                        "node": "Send Follow-up Email",
+                        "type": "main",
+                        "index": 0
+                    },
+                    {
+                        "node": "Update Follow-up Status",
+                        "type": "main",
+                        "index": 0
+                    },
+                    {
+                        "node": "Schedule Next Follow-up",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Send Follow-up Email": {
+            "main": [
+                [
+                    {
+                        "node": "Handle Escalations",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Update Follow-up Status": {
+            "main": [
+                [
+                    {
+                        "node": "Handle Escalations",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Schedule Next Follow-up": {
+            "main": [
+                [
+                    {
+                        "node": "Handle Escalations",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Handle Escalations": {
+            "main": [
+                [
+                    {
+                        "node": "Send Escalation Email",
+                        "type": "main",
+                        "index": 0
+                    },
+                    {
+                        "node": "Notify Coordinator of Escalation",
+                        "type": "main",
+                        "index": 0
+                    },
+                    {
+                        "node": "Create Manual Intervention Task",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Send Escalation Email": {
+            "main": [
+                [
+                    {
+                        "node": "Generate Follow-up Summary",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Notify Coordinator of Escalation": {
+            "main": [
+                [
+                    {
+                        "node": "Generate Follow-up Summary",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Create Manual Intervention Task": {
+            "main": [
+                [
+                    {
+                        "node": "Generate Follow-up Summary",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Generate Follow-up Summary": {
+            "main": [
+                [
+                    {
+                        "node": "Save Follow-up Summary",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Save Follow-up Summary": {
+            "main": [
+                [
+                    {
+                        "node": "Log Follow-up Completion",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Handle No Pending Follow-ups": {
+            "main": [
+                [
+                    {
+                        "node": "Log Follow-up Completion",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        }
+    },
+    "pinData": {},
+    "settings": {
+        "executionOrder": "v1"
+    },
+    "staticData": null,
+    "tags": [
+        {
+            "createdAt": "2024-01-01T00:00:00.000Z",
+            "updatedAt": "2024-01-01T00:00:00.000Z",
+            "id": "followup-workflow",
+            "name": "Follow-up Workflow"
+        }
+    ],
+    "triggerCount": 1,
+    "updatedAt": "2024-01-01T00:00:00.000Z",
+    "versionId": "1"
+}

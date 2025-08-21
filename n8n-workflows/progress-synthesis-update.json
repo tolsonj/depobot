@@ -1,0 +1,369 @@
+{
+    "name": "Progress Synthesis and Update Workflow",
+    "nodes": [
+        {
+            "parameters": {
+                "jsCode": "// Collect all progress data from various sources\nconst depositionData = $input.first().json;\n\n// Gather data from different workflow steps\nconst progressData = {\n  deposition_request_id: depositionData.id,\n  case_number: depositionData.case_number,\n  case_name: depositionData.case_name,\n  \n  // Email processing progress\n  email_processing: {\n    received_at: depositionData.emailData?.receivedAt,\n    parsed_at: depositionData.parsedData?.parsed_at,\n    validation_score: depositionData.validationResult?.score || 0,\n    validation_status: depositionData.validationResult?.isValid ? 'valid' : 'invalid',\n    missing_fields: depositionData.validationResult?.missingFields || [],\n    recommendations: depositionData.validationResult?.recommendations || []\n  },\n  \n  // Participant progress\n  participants: {\n    total_count: depositionData.participants?.length || 0,\n    validated_count: depositionData.participants?.filter(p => p.isValid)?.length || 0,\n    required_participants: depositionData.participants?.filter(p => p.isRequired)?.length || 0,\n    missing_required: depositionData.participantReport?.analysis?.missingRequired || [],\n    participant_status: depositionData.participantReport?.overallStatus || 'unknown'\n  },\n  \n  // Domain verification progress\n  domain_verification: {\n    domain: depositionData.domainVerification?.domain,\n    is_approved: depositionData.domainVerification?.isApproved || false,\n    verification_method: depositionData.domainVerification?.verificationMethod || 'none',\n    confidence: depositionData.domainVerification?.confidence || 0,\n    reason: depositionData.domainVerification?.reason || 'Not verified'\n  },\n  \n  // Scheduling progress\n  scheduling: {\n    ledger_entries_count: depositionData.ledgerEntries?.totalEntries || 0,\n    milestones_count: depositionData.timeline?.totalMilestones || 0,\n    estimated_completion: depositionData.timeline?.timeline?.estimatedCompletion,\n    current_milestone: 'initial_processing'\n  },\n  \n  // Overall status\n  overall_status: depositionData.overallStatus || 'unknown',\n  next_steps: depositionData.nextSteps || [],\n  \n  // Progress calculation\n  progress_percentage: calculateProgress(depositionData),\n  \n  // Timestamps\n  processing_started: depositionData.processingStartedAt,\n  last_updated: new Date().toISOString(),\n  \n  workflow_step: 'progress-synthesis'\n};\n\nfunction calculateProgress(depositionData) {\n  let progress = 0;\n  let totalSteps = 0;\n  \n  // Email processing (25%)\n  totalSteps += 25;\n  if (depositionData.parsedData?.is_deposition_request) progress += 10;\n  if (depositionData.validationResult?.isValid) progress += 15;\n  \n  // Domain verification (20%)\n  totalSteps += 20;\n  if (depositionData.domainVerification?.isApproved) progress += 20;\n  \n  // Participant validation (30%)\n  totalSteps += 30;\n  if (depositionData.participants?.length > 0) progress += 10;\n  if (depositionData.participantReport?.analysis?.hasAllRequired) progress += 20;\n  \n  // Database creation (15%)\n  totalSteps += 15;\n  if (depositionData.ledgerEntries?.totalEntries > 0) progress += 15;\n  \n  // Timeline generation (10%)\n  totalSteps += 10;\n  if (depositionData.timeline?.totalMilestones > 0) progress += 10;\n  \n  return Math.round((progress / totalSteps) * 100);\n}\n\nreturn [{\n  json: progressData\n}];"
+            },
+            "id": "synthesize-progress",
+            "name": "Synthesize Progress Data",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [
+                240,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "httpMethod": "POST",
+                "path": "database/update-deposition-status",
+                "options": {}
+            },
+            "id": "update-deposition-status",
+            "name": "Update Deposition Status",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                460,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "jsCode": "// Generate progress summary and recommendations\nconst progressData = $input.first().json;\n\n// Create progress summary\nconst progressSummary = {\n  deposition_request_id: progressData.deposition_request_id,\n  case_number: progressData.case_number,\n  case_name: progressData.case_name,\n  \n  // Progress metrics\n  progress_percentage: progressData.progress_percentage,\n  overall_status: progressData.overall_status,\n  \n  // Status breakdown\n  status_breakdown: {\n    email_processing: progressData.email_processing.validation_status,\n    domain_verification: progressData.domain_verification.is_approved ? 'approved' : 'pending',\n    participant_validation: progressData.participants.participant_status,\n    scheduling_setup: progressData.scheduling.milestones_count > 0 ? 'in_progress' : 'pending'\n  },\n  \n  // Key metrics\n  key_metrics: {\n    validation_score: progressData.email_processing.validation_score,\n    participants_validated: progressData.participants.validated_count,\n    required_participants: progressData.participants.required_participants,\n    missing_required: progressData.participants.missing_required.length,\n    ledger_entries: progressData.scheduling.ledger_entries_count,\n    milestones_created: progressData.scheduling.milestones_count\n  },\n  \n  // Recommendations\n  recommendations: generateRecommendations(progressData),\n  \n  // Next actions\n  next_actions: progressData.next_steps,\n  \n  // Timeline\n  estimated_completion: progressData.scheduling.estimated_completion,\n  \n  // Timestamps\n  last_updated: progressData.last_updated,\n  \n  summary_generated_at: new Date().toISOString()\n};\n\nfunction generateRecommendations(progressData) {\n  const recommendations = [];\n  \n  // Email validation recommendations\n  if (progressData.email_processing.validation_status === 'invalid') {\n    recommendations.push('Request additional information to complete email validation');\n  }\n  \n  // Domain verification recommendations\n  if (!progressData.domain_verification.is_approved) {\n    recommendations.push('Verify domain approval or request domain addition to approved list');\n  }\n  \n  // Participant recommendations\n  if (progressData.participants.missing_required.length > 0) {\n    recommendations.push(`Request missing required participants: ${progressData.participants.missing_required.join(', ')}`);\n  }\n  \n  if (progressData.participants.participant_status === 'missing_required_participants') {\n    recommendations.push('Follow up with requesting attorney for complete participant information');\n  }\n  \n  // Scheduling recommendations\n  if (progressData.scheduling.milestones_count === 0) {\n    recommendations.push('Generate scheduling timeline and milestones');\n  }\n  \n  // General recommendations\n  if (progressData.progress_percentage < 50) {\n    recommendations.push('Manual review required due to incomplete information');\n  } else if (progressData.progress_percentage >= 80) {\n    recommendations.push('Ready for final scheduling and confirmation');\n  }\n  \n  return recommendations;\n}\n\nreturn [{\n  json: progressSummary\n}];"
+            },
+            "id": "generate-progress-summary",
+            "name": "Generate Progress Summary",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [
+                680,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "httpMethod": "POST",
+                "path": "database/save-progress-summary",
+                "options": {}
+            },
+            "id": "save-progress-summary",
+            "name": "Save Progress Summary",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                900,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "conditions": {
+                    "options": {
+                        "caseSensitive": true,
+                        "leftValue": "",
+                        "typeValidation": "strict"
+                    },
+                    "conditions": [
+                        {
+                            "id": "progress-complete",
+                            "leftValue": "={{ $json.progress_percentage }}",
+                            "rightValue": 80,
+                            "operator": {
+                                "type": "number",
+                                "operation": "gte"
+                            }
+                        }
+                    ],
+                    "combinator": "and"
+                },
+                "options": {}
+            },
+            "id": "check-progress-completion",
+            "name": "Check Progress Completion",
+            "type": "n8n-nodes-base.if",
+            "typeVersion": 1,
+            "position": [
+                1120,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "httpMethod": "POST",
+                "path": "email/send-progress-update",
+                "options": {}
+            },
+            "id": "send-progress-update",
+            "name": "Send Progress Update Email",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                1340,
+                200
+            ]
+        },
+        {
+            "parameters": {
+                "httpMethod": "POST",
+                "path": "scheduling/advance-to-next-phase",
+                "options": {}
+            },
+            "id": "advance-to-next-phase",
+            "name": "Advance to Next Phase",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                1340,
+                400
+            ]
+        },
+        {
+            "parameters": {
+                "httpMethod": "POST",
+                "path": "email/send-manual-review-request",
+                "options": {}
+            },
+            "id": "send-manual-review",
+            "name": "Send Manual Review Request",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                1340,
+                600
+            ]
+        },
+        {
+            "parameters": {
+                "jsCode": "// Create progress notification for stakeholders\nconst progressSummary = $input.first().json;\n\n// Determine notification type based on progress\nconst notificationType = determineNotificationType(progressSummary);\n\n// Create notification data\nconst notificationData = {\n  deposition_request_id: progressSummary.deposition_request_id,\n  case_number: progressSummary.case_number,\n  case_name: progressSummary.case_name,\n  \n  notification_type: notificationType,\n  progress_percentage: progressSummary.progress_percentage,\n  overall_status: progressSummary.overall_status,\n  \n  // Key information for notification\n  key_updates: {\n    email_validation: progressSummary.status_breakdown.email_processing,\n    domain_verification: progressSummary.status_breakdown.domain_verification,\n    participant_validation: progressSummary.status_breakdown.participant_validation,\n    scheduling_setup: progressSummary.status_breakdown.scheduling_setup\n  },\n  \n  // Action items\n  action_items: progressSummary.recommendations,\n  next_steps: progressSummary.next_actions,\n  \n  // Timeline\n  estimated_completion: progressSummary.estimated_completion,\n  \n  // Recipients\n  recipients: determineRecipients(progressSummary),\n  \n  notification_created_at: new Date().toISOString()\n};\n\nfunction determineNotificationType(progressSummary) {\n  if (progressSummary.progress_percentage >= 80) {\n    return 'progress_complete';\n  } else if (progressSummary.progress_percentage >= 50) {\n    return 'progress_update';\n  } else if (progressSummary.progress_percentage >= 25) {\n    return 'progress_started';\n  } else {\n    return 'manual_review_required';\n  }\n}\n\nfunction determineRecipients(progressSummary) {\n  const recipients = [];\n  \n  // Always include requesting attorney\n  recipients.push('requesting_attorney');\n  \n  // Include scheduling coordinator for high progress\n  if (progressSummary.progress_percentage >= 50) {\n    recipients.push('scheduling_coordinator');\n  }\n  \n  // Include system administrator for issues\n  if (progressSummary.progress_percentage < 25) {\n    recipients.push('system_administrator');\n  }\n  \n  return recipients;\n}\n\nreturn [{\n  json: notificationData\n}];"
+            },
+            "id": "create-notification",
+            "name": "Create Progress Notification",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [
+                1560,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "httpMethod": "POST",
+                "path": "notifications/send",
+                "options": {}
+            },
+            "id": "send-notification",
+            "name": "Send Progress Notification",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                1780,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "jsCode": "// Update scheduling ledger with progress update\nconst progressSummary = $input.first().json;\n\n// Create ledger entry for progress update\nconst progressLedgerEntry = {\n  deposition_request_id: progressSummary.deposition_request_id,\n  event_type: 'progress_update',\n  event_description: `Progress update: ${progressSummary.progress_percentage}% complete`, \n  event_details: {\n    progress_percentage: progressSummary.progress_percentage,\n    overall_status: progressSummary.overall_status,\n    status_breakdown: progressSummary.status_breakdown,\n    key_metrics: progressSummary.key_metrics,\n    recommendations: progressSummary.recommendations,\n    next_actions: progressSummary.next_actions,\n    estimated_completion: progressSummary.estimated_completion\n  },\n  status: 'completed',\n  priority: 'medium',\n  created_by: 'system',\n  created_at: new Date().toISOString(),\n  workflow_step: 'progress-synthesis-update'\n};\n\nreturn [{\n  json: progressLedgerEntry\n}];"
+            },
+            "id": "create-progress-ledger-entry",
+            "name": "Create Progress Ledger Entry",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [
+                2000,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "httpMethod": "POST",
+                "path": "scheduling/ledger-entry",
+                "options": {}
+            },
+            "id": "save-progress-ledger-entry",
+            "name": "Save Progress Ledger Entry",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                2220,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "jsCode": "// Log the progress synthesis completion\nconst progressSummary = $input.first().json;\nconst ledgerEntry = $('Create Progress Ledger Entry').first().json;\n\n// Add completion metadata\nconst completionData = {\n  progress_summary: progressSummary,\n  ledger_entry: ledgerEntry,\n  workflowCompleted: true,\n  completedAt: new Date().toISOString()\n};\n\n// Log completion\nconsole.log('Progress synthesis and update completed:', {\n  depositionId: progressSummary.deposition_request_id,\n  progressPercentage: progressSummary.progress_percentage,\n  overallStatus: progressSummary.overall_status,\n  recommendations: progressSummary.recommendations.length\n});\n\nreturn [{\n  json: completionData\n}];"
+            },
+            "id": "log-completion",
+            "name": "Log Progress Synthesis Completion",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [
+                2440,
+                300
+            ]
+        }
+    ],
+    "connections": {
+        "Synthesize Progress Data": {
+            "main": [
+                [
+                    {
+                        "node": "Update Deposition Status",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Update Deposition Status": {
+            "main": [
+                [
+                    {
+                        "node": "Generate Progress Summary",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Generate Progress Summary": {
+            "main": [
+                [
+                    {
+                        "node": "Save Progress Summary",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Save Progress Summary": {
+            "main": [
+                [
+                    {
+                        "node": "Check Progress Completion",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Check Progress Completion": {
+            "main": [
+                [
+                    {
+                        "node": "Send Progress Update Email",
+                        "type": "main",
+                        "index": 0
+                    },
+                    {
+                        "node": "Advance to Next Phase",
+                        "type": "main",
+                        "index": 0
+                    }
+                ],
+                [
+                    {
+                        "node": "Send Manual Review Request",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Send Progress Update Email": {
+            "main": [
+                [
+                    {
+                        "node": "Create Progress Notification",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Advance to Next Phase": {
+            "main": [
+                [
+                    {
+                        "node": "Create Progress Notification",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Send Manual Review Request": {
+            "main": [
+                [
+                    {
+                        "node": "Create Progress Notification",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Create Progress Notification": {
+            "main": [
+                [
+                    {
+                        "node": "Send Progress Notification",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Send Progress Notification": {
+            "main": [
+                [
+                    {
+                        "node": "Create Progress Ledger Entry",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Create Progress Ledger Entry": {
+            "main": [
+                [
+                    {
+                        "node": "Save Progress Ledger Entry",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Save Progress Ledger Entry": {
+            "main": [
+                [
+                    {
+                        "node": "Log Progress Synthesis Completion",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        }
+    },
+    "pinData": {},
+    "settings": {
+        "executionOrder": "v1"
+    },
+    "staticData": null,
+    "tags": [
+        {
+            "createdAt": "2024-01-01T00:00:00.000Z",
+            "updatedAt": "2024-01-01T00:00:00.000Z",
+            "id": "progress-workflow",
+            "name": "Progress Workflow"
+        }
+    ],
+    "triggerCount": 0,
+    "updatedAt": "2024-01-01T00:00:00.000Z",
+    "versionId": "1"
+}

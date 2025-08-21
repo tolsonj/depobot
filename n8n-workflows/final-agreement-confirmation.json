@@ -1,0 +1,381 @@
+{
+    "name": "Final Agreement Confirmation Workflow",
+    "nodes": [
+        {
+            "parameters": {
+                "httpMethod": "POST",
+                "path": "scheduling/check-ready-for-confirmation",
+                "options": {}
+            },
+            "id": "check-readiness",
+            "name": "Check Readiness for Final Confirmation",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                240,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "conditions": {
+                    "options": {
+                        "caseSensitive": true,
+                        "leftValue": "",
+                        "typeValidation": "strict"
+                    },
+                    "conditions": [
+                        {
+                            "id": "ready-for-confirmation",
+                            "leftValue": "={{ $json.readyForConfirmation }}",
+                            "rightValue": true,
+                            "operator": {
+                                "type": "boolean",
+                                "operation": "equal"
+                            }
+                        }
+                    ],
+                    "combinator": "and"
+                },
+                "options": {}
+            },
+            "id": "validate-readiness",
+            "name": "Validate Readiness",
+            "type": "n8n-nodes-base.if",
+            "typeVersion": 1,
+            "position": [
+                460,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "jsCode": "// Generate final confirmation summary\nconst readinessData = $input.first().json;\n\n// Create comprehensive confirmation summary\nconst confirmationSummary = {\n  deposition_request_id: readinessData.depositionRequestId,\n  case_number: readinessData.caseNumber,\n  case_name: readinessData.caseName,\n  \n  // Confirmation details\n  confirmation_details: {\n    deponent_name: readinessData.deponentName,\n    deponent_role: readinessData.deponentRole,\n    requesting_attorney: readinessData.requestingAttorney,\n    requesting_firm: readinessData.requestingFirm,\n    confirmed_date: readinessData.confirmedDate,\n    confirmed_time: readinessData.confirmedTime,\n    confirmed_location: readinessData.confirmedLocation,\n    estimated_duration: readinessData.estimatedDuration,\n    special_requirements: readinessData.specialRequirements || []\n  },\n  \n  // Participant confirmation\n  participants_confirmed: readinessData.participantsConfirmed || [],\n  participants_pending: readinessData.participantsPending || [],\n  \n  // Logistics confirmation\n  logistics_confirmed: {\n    location_reserved: readinessData.locationReserved,\n    equipment_arranged: readinessData.equipmentArranged,\n    support_staff_confirmed: readinessData.supportStaffConfirmed,\n    catering_arranged: readinessData.cateringArranged || false,\n    parking_arranged: readinessData.parkingArranged || false\n  },\n  \n  // Financial confirmation\n  financial_details: {\n    total_cost: readinessData.totalCost,\n    payment_terms: readinessData.paymentTerms,\n    billing_contact: readinessData.billingContact,\n    invoice_sent: readinessData.invoiceSent || false\n  },\n  \n  // Final checklist\n  final_checklist: {\n    all_participants_confirmed: readinessData.allParticipantsConfirmed,\n    logistics_complete: readinessData.logisticsComplete,\n    documentation_complete: readinessData.documentationComplete,\n    payment_arranged: readinessData.paymentArranged,\n    insurance_verified: readinessData.insuranceVerified || false,\n    emergency_contacts_provided: readinessData.emergencyContactsProvided || false\n  },\n  \n  // Confirmation status\n  confirmation_status: 'ready_for_final_confirmation',\n  \n  // Timestamps\n  confirmation_generated_at: new Date().toISOString(),\n  \n  workflow_step: 'final-agreement-confirmation'\n};\n\nreturn [{\n  json: confirmationSummary\n}];"
+            },
+            "id": "generate-confirmation-summary",
+            "name": "Generate Confirmation Summary",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [
+                680,
+                200
+            ]
+        },
+        {
+            "parameters": {
+                "httpMethod": "POST",
+                "path": "email/send-final-confirmation",
+                "options": {}
+            },
+            "id": "send-final-confirmation",
+            "name": "Send Final Confirmation Email",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                900,
+                200
+            ]
+        },
+        {
+            "parameters": {
+                "httpMethod": "POST",
+                "path": "scheduling/update-deposition-status",
+                "options": {}
+            },
+            "id": "update-deposition-status",
+            "name": "Update Deposition Status to Confirmed",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                900,
+                400
+            ]
+        },
+        {
+            "parameters": {
+                "httpMethod": "POST",
+                "path": "scheduling/create-final-ledger-entry",
+                "options": {}
+            },
+            "id": "create-final-ledger-entry",
+            "name": "Create Final Ledger Entry",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                900,
+                600
+            ]
+        },
+        {
+            "parameters": {
+                "jsCode": "// Handle cases not ready for final confirmation\nconst readinessData = $input.first().json;\n\n// Create pending confirmation summary\nconst pendingConfirmation = {\n  deposition_request_id: readinessData.depositionRequestId,\n  case_number: readinessData.caseNumber,\n  case_name: readinessData.caseName,\n  \n  // Pending items\n  pending_items: readinessData.pendingItems || [],\n  missing_requirements: readinessData.missingRequirements || [],\n  \n  // Status\n  confirmation_status: 'pending_requirements',\n  \n  // Recommendations\n  recommendations: generatePendingRecommendations(readinessData),\n  \n  // Next steps\n  next_steps: readinessData.nextSteps || [],\n  \n  // Timestamps\n  status_checked_at: new Date().toISOString(),\n  \n  workflow_step: 'final-agreement-confirmation-pending'\n};\n\nfunction generatePendingRecommendations(readinessData) {\n  const recommendations = [];\n  \n  if (readinessData.pendingItems?.includes('participant_confirmation')) {\n    recommendations.push('Follow up with unconfirmed participants');\n  }\n  \n  if (readinessData.pendingItems?.includes('logistics_setup')) {\n    recommendations.push('Complete logistics arrangements');\n  }\n  \n  if (readinessData.pendingItems?.includes('payment_arrangement')) {\n    recommendations.push('Arrange payment terms and billing');\n  }\n  \n  if (readinessData.pendingItems?.includes('documentation')) {\n    recommendations.push('Complete required documentation');\n  }\n  \n  if (recommendations.length === 0) {\n    recommendations.push('Review all requirements before final confirmation');\n  }\n  \n  return recommendations;\n}\n\nreturn [{\n  json: pendingConfirmation\n}];"
+            },
+            "id": "handle-pending-confirmation",
+            "name": "Handle Pending Confirmation",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [
+                680,
+                500
+            ]
+        },
+        {
+            "parameters": {
+                "httpMethod": "POST",
+                "path": "email/send-pending-notification",
+                "options": {}
+            },
+            "id": "send-pending-notification",
+            "name": "Send Pending Requirements Notification",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                900,
+                500
+            ]
+        },
+        {
+            "parameters": {
+                "jsCode": "// Create final confirmation documentation\nconst confirmationSummary = $input.first().json;\n\n// Generate final confirmation document\nconst finalConfirmationDoc = {\n  deposition_request_id: confirmationSummary.deposition_request_id,\n  case_number: confirmationSummary.case_number,\n  case_name: confirmationSummary.case_name,\n  \n  // Document details\n  document_type: 'final_confirmation',\n  document_version: '1.0',\n  \n  // Confirmation content\n  confirmation_content: {\n    title: `Final Confirmation - ${confirmationSummary.case_name}`,\n    deponent: confirmationSummary.confirmation_details.deponent_name,\n    date: confirmationSummary.confirmation_details.confirmed_date,\n    time: confirmationSummary.confirmation_details.confirmed_time,\n    location: confirmationSummary.confirmation_details.confirmed_location,\n    duration: confirmationSummary.confirmation_details.estimated_duration,\n    requesting_attorney: confirmationSummary.confirmation_details.requesting_attorney,\n    requesting_firm: confirmationSummary.confirmation_details.requesting_firm\n  },\n  \n  // Participant list\n  participants: confirmationSummary.participants_confirmed.map(p => ({\n    name: p.name,\n    role: p.role,\n    email: p.email,\n    phone: p.phone,\n    confirmed: p.confirmed\n  })),\n  \n  // Logistics summary\n  logistics: {\n    location: confirmationSummary.logistics_confirmed.location_reserved,\n    equipment: confirmationSummary.logistics_confirmed.equipment_arranged,\n    support_staff: confirmationSummary.logistics_confirmed.support_staff_confirmed,\n    special_requirements: confirmationSummary.confirmation_details.special_requirements\n  },\n  \n  // Financial summary\n  financial: {\n    total_cost: confirmationSummary.financial_details.total_cost,\n    payment_terms: confirmationSummary.financial_details.payment_terms,\n    billing_contact: confirmationSummary.financial_details.billing_contact\n  },\n  \n  // Terms and conditions\n  terms_and_conditions: generateTermsAndConditions(),\n  \n  // Document metadata\n  generated_at: new Date().toISOString(),\n  generated_by: 'system',\n  \n  workflow_step: 'final-confirmation-documentation'\n};\n\nfunction generateTermsAndConditions() {\n  return [\n    'All participants must arrive 15 minutes before the scheduled start time',\n    'Valid photo identification is required for all participants',\n    'Recording equipment will be provided unless otherwise specified',\n    'Cancellation requires 48-hour notice for full refund',\n    'Additional charges may apply for extended duration',\n    'All participants must comply with facility rules and regulations'\n  ];\n}\n\nreturn [{\n  json: finalConfirmationDoc\n}];"
+            },
+            "id": "create-confirmation-document",
+            "name": "Create Final Confirmation Document",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [
+                1120,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "httpMethod": "POST",
+                "path": "documents/save-confirmation",
+                "options": {}
+            },
+            "id": "save-confirmation-document",
+            "name": "Save Confirmation Document",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                1340,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "httpMethod": "POST",
+                "path": "scheduling/setup-reminders",
+                "options": {}
+            },
+            "id": "setup-confirmation-reminders",
+            "name": "Setup Confirmation Reminders",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                1560,
+                200
+            ]
+        },
+        {
+            "parameters": {
+                "httpMethod": "POST",
+                "path": "scheduling/notify-coordinator-confirmation",
+                "options": {}
+            },
+            "id": "notify-coordinator-confirmation",
+            "name": "Notify Coordinator of Confirmation",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                1560,
+                400
+            ]
+        },
+        {
+            "parameters": {
+                "jsCode": "// Log the final agreement confirmation completion\nconst confirmationSummary = $input.first().json;\nconst confirmationDoc = $('Create Final Confirmation Document').first().json;\n\n// Add completion metadata\nconst completionData = {\n  confirmation_summary: confirmationSummary,\n  confirmation_document: confirmationDoc,\n  workflowCompleted: true,\n  completedAt: new Date().toISOString()\n};\n\n// Log completion\nconsole.log('Final agreement confirmation completed:', {\n  depositionId: confirmationSummary.deposition_request_id,\n  caseNumber: confirmationSummary.case_number,\n  confirmedDate: confirmationSummary.confirmation_details.confirmed_date,\n  participantsConfirmed: confirmationSummary.participants_confirmed.length\n});\n\nreturn [{\n  json: completionData\n}];"
+            },
+            "id": "log-completion",
+            "name": "Log Confirmation Completion",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [
+                1780,
+                300
+            ]
+        }
+    ],
+    "connections": {
+        "Check Readiness for Final Confirmation": {
+            "main": [
+                [
+                    {
+                        "node": "Validate Readiness",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Validate Readiness": {
+            "main": [
+                [
+                    {
+                        "node": "Generate Confirmation Summary",
+                        "type": "main",
+                        "index": 0
+                    }
+                ],
+                [
+                    {
+                        "node": "Handle Pending Confirmation",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Generate Confirmation Summary": {
+            "main": [
+                [
+                    {
+                        "node": "Send Final Confirmation Email",
+                        "type": "main",
+                        "index": 0
+                    },
+                    {
+                        "node": "Update Deposition Status to Confirmed",
+                        "type": "main",
+                        "index": 0
+                    },
+                    {
+                        "node": "Create Final Ledger Entry",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Send Final Confirmation Email": {
+            "main": [
+                [
+                    {
+                        "node": "Create Final Confirmation Document",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Update Deposition Status to Confirmed": {
+            "main": [
+                [
+                    {
+                        "node": "Create Final Confirmation Document",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Create Final Ledger Entry": {
+            "main": [
+                [
+                    {
+                        "node": "Create Final Confirmation Document",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Create Final Confirmation Document": {
+            "main": [
+                [
+                    {
+                        "node": "Save Confirmation Document",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Save Confirmation Document": {
+            "main": [
+                [
+                    {
+                        "node": "Setup Confirmation Reminders",
+                        "type": "main",
+                        "index": 0
+                    },
+                    {
+                        "node": "Notify Coordinator of Confirmation",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Setup Confirmation Reminders": {
+            "main": [
+                [
+                    {
+                        "node": "Log Confirmation Completion",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Notify Coordinator of Confirmation": {
+            "main": [
+                [
+                    {
+                        "node": "Log Confirmation Completion",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Handle Pending Confirmation": {
+            "main": [
+                [
+                    {
+                        "node": "Send Pending Requirements Notification",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Send Pending Requirements Notification": {
+            "main": [
+                [
+                    {
+                        "node": "Log Confirmation Completion",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        }
+    },
+    "pinData": {},
+    "settings": {
+        "executionOrder": "v1"
+    },
+    "staticData": null,
+    "tags": [
+        {
+            "createdAt": "2024-01-01T00:00:00.000Z",
+            "updatedAt": "2024-01-01T00:00:00.000Z",
+            "id": "confirmation-workflow",
+            "name": "Confirmation Workflow"
+        }
+    ],
+    "triggerCount": 0,
+    "updatedAt": "2024-01-01T00:00:00.000Z",
+    "versionId": "1"
+}
